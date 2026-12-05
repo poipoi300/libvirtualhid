@@ -531,6 +531,11 @@ namespace lvh::detail::test {
      * @brief Absolute axis resolution.
      */
     std::int32_t resolution = 0;
+
+    /**
+     * @brief Absolute axis value when the device is created.
+     */
+    std::int32_t value = 0;
   };
 
   /**

@@ -185,6 +185,11 @@ namespace lvh {
     bool supports_pen_tablet = false;
 
     /**
+     * @brief Whether pen tablets created by this backend report PenToolState::twist.
+     */
+    bool supports_pen_twist = false;
+
+    /**
      * @brief Whether the backend can deliver output reports to callers.
      */
     bool supports_output_reports = false;
@@ -1072,6 +1077,14 @@ namespace lvh {
      * @brief Y-axis tilt in degrees.
      */
     float tilt_y = 0.0F;
+
+    /**
+     * @brief Barrel rotation (twist) around the tool's own axis, in degrees clockwise.
+     *
+     * Values wrap to `[0.0, 360.0)`. Negative or non-finite values leave twist unchanged.
+     * Backends that do not report `supports_pen_twist` ignore this field.
+     */
+    float twist = -1.0F;
 
     /**
      * @brief Pointer transition represented by this tool state.

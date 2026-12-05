@@ -1565,3 +1565,64 @@ TEST_F(LinuxConsumerTest, LibinputSeesUinputPenTabletTool) {
   ASSERT_NE(event.get(), nullptr);
   ASSERT_NE(libinput_event_get_tablet_tool_event(event.get()), nullptr);
 }
+
+TEST_F(LinuxConsumerTest, LibinputSeesUinputPenTabletTwistAsRotation) {
+  ASSERT_TRUE(HasReadableWritableDeviceNode("/dev/uinput"));
+
+  lvh::RuntimeOptions runtime_options;
+  runtime_options.backend = lvh::BackendKind::platform_default;
+  auto runtime = lvh::Runtime::create(runtime_options);
+  ASSERT_TRUE(runtime->capabilities().supports_pen_twist);
+
+  lvh::CreatePenTabletOptions options;
+  options.profile = lvh::profiles::pen_tablet();
+  options.profile.name = unique_device_name("libinput Pen Tablet Twist");
+  options.stable_id = "libvirtualhid-libinput-pen-tablet-twist-test";
+
+  auto created = runtime->create_pen_tablet(options);
+  ASSERT_TRUE(created) << created.status.message();
+
+  const auto node = wait_for_readable_event_node(options.profile.name);
+  ASSERT_TRUE(node) << "libinput pen tablet event node was not readable for " << options.profile.name;
+
+  auto context = create_libinput_context(*node);
+  ASSERT_NE(context.get(), nullptr) << "libinput could not open " << node->string();
+
+  auto event = wait_for_libinput_event(context.get(), {LIBINPUT_EVENT_DEVICE_ADDED});
+  ASSERT_NE(event.get(), nullptr);
+
+  // Hover so the only events are proximity and axis updates. A tool that has not sent twist
+  // yet reports 0 degrees, not libinput's 90 degree Art Pen offset.
+  lvh::PenToolState tool {
+    .tool = lvh::PenToolType::pen,
+    .x = 0.25F,
+    .y = 0.75F,
+    .distance = 0.5F,
+  };
+  ASSERT_TRUE(created.pen_tablet->place_tool(tool).ok());
+  event = wait_for_libinput_event(context.get(), {LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY});
+  ASSERT_NE(event.get(), nullptr);
+  auto *tool_event = libinput_event_get_tablet_tool_event(event.get());
+  ASSERT_NE(tool_event, nullptr);
+  EXPECT_TRUE(libinput_tablet_tool_has_rotation(libinput_event_tablet_tool_get_tool(tool_event)));
+  EXPECT_NEAR(std::remainder(libinput_event_tablet_tool_get_rotation(tool_event), 360.0), 0.0, 0.1);
+
+  tool.x = 0.28F;
+  tool.twist = 30.0F;
+  ASSERT_TRUE(created.pen_tablet->place_tool(tool).ok());
+  event = wait_for_libinput_event(context.get(), {LIBINPUT_EVENT_TABLET_TOOL_AXIS});
+  ASSERT_NE(event.get(), nullptr);
+  tool_event = libinput_event_get_tablet_tool_event(event.get());
+  ASSERT_NE(tool_event, nullptr);
+  EXPECT_NEAR(libinput_event_tablet_tool_get_rotation(tool_event), 30.0, 0.1);
+
+  tool.x = 0.3F;
+  tool.twist = 200.0F;
+  ASSERT_TRUE(created.pen_tablet->place_tool(tool).ok());
+  event = wait_for_libinput_event(context.get(), {LIBINPUT_EVENT_TABLET_TOOL_AXIS});
+  ASSERT_NE(event.get(), nullptr);
+  tool_event = libinput_event_get_tablet_tool_event(event.get());
+  ASSERT_NE(tool_event, nullptr);
+  EXPECT_TRUE(libinput_event_tablet_tool_rotation_has_changed(tool_event));
+  EXPECT_NEAR(libinput_event_tablet_tool_get_rotation(tool_event), 200.0, 0.1);
+}
