@@ -493,6 +493,7 @@ extern "C" int lvh_linux_test_libevdev_enable_event_code(
       event_code.fuzz = absinfo->fuzz;
       event_code.flat = absinfo->flat;
       event_code.resolution = absinfo->resolution;
+      event_code.value = absinfo->value;
     }
     lvh::detail::test::fake_libevdev_device(device)->event_codes.push_back(event_code);
     return 0;

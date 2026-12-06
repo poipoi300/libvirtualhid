@@ -198,6 +198,11 @@ namespace lvh {
      * @brief Whether the backend requires an installed driver package.
      */
     bool requires_installed_driver = false;
+
+    /**
+     * @brief Whether pen tablets created by this backend report PenToolState::twist.
+     */
+    bool supports_pen_twist = false;
   };
 
   /**
@@ -1082,6 +1087,14 @@ namespace lvh {
      * @brief Pixel viewport that receives the pen tool.
      */
     PointerViewport viewport;
+
+    /**
+     * @brief Barrel rotation (twist) around the tool's own axis, in degrees clockwise.
+     *
+     * Values wrap to `[0.0, 360.0)`. Negative or non-finite values leave twist unchanged.
+     * Backends that do not report `supports_pen_twist` ignore this field.
+     */
+    float twist = -1.0F;
   };
 
   /**

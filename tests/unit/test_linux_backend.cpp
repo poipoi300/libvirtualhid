@@ -6,9 +6,11 @@
 // standard includes
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -895,6 +897,79 @@ TEST_F(LinuxBackendTest, PipeBackedUinputTouchDevicesEmitEvents) {
   EXPECT_TRUE(saw_stylus);
 }
 
+namespace {
+  /**
+   * @brief Convert a pen tablet ABS_Z value the way libinput reports Art Pen rotation.
+   *
+   * libinput's tablet_update_artpen_rotation() maps the ABS_Z range onto a full turn
+   * and adds 90 degrees, because Wacom's Art Pen reports 0 with its buttons pointing east.
+   */
+  double libinput_artpen_rotation(std::int32_t value) {
+    constexpr double minimum = 0.0;
+    constexpr double maximum = 3599.0;
+    const auto range = maximum - minimum + 1.0;
+    return std::fmod(((value - minimum) / range) * 360.0 + 90.0, 360.0);
+  }
+
+  std::vector<std::int32_t> abs_z_values(const lvh::detail::test::LinuxInputSubmissionResult &result) {
+    std::vector<std::int32_t> values;
+    for (const auto &event : result.events) {
+      if (event.type == EV_ABS && event.code == ABS_Z) {
+        values.push_back(event.value);
+      }
+    }
+    return values;
+  }
+}  // namespace
+
+TEST_F(LinuxBackendTest, PipeBackedUinputPenTabletReportsTwistAsLibinputRotation) {
+  // 2^26 degrees is exactly 184 after wrapping.
+  for (const auto twist : {0.0F, 30.0F, 89.9F, 89.97F, 90.0F, 270.5F, 359.9F, 67108864.0F}) {
+    const lvh::PenToolState tool {
+      .tool = lvh::PenToolType::pen,
+      .x = 0.5F,
+      .y = 0.5F,
+      .pressure = 0.5F,
+      .twist = twist,
+    };
+    const auto result = lvh::detail::test::linux_uinput_pen_tablet_tool_pipe(tool);
+    ASSERT_TRUE(result.status.ok()) << result.status.message();
+    const auto values = abs_z_values(result);
+    ASSERT_EQ(values.size(), 1U) << "twist " << twist;
+    EXPECT_GE(values.front(), 0);
+    EXPECT_LE(values.front(), 3599);
+    const auto reported = libinput_artpen_rotation(values.front());
+    const auto error = std::abs(std::remainder(reported - twist, 360.0));
+    EXPECT_LE(error, 0.05) << "twist " << twist << " was reported as " << reported;
+  }
+
+  // A full turn wraps instead of saturating at the axis maximum.
+  const lvh::PenToolState wrapped {.tool = lvh::PenToolType::pen, .pressure = 0.5F, .twist = 720.0F + 45.0F};
+  const auto wrapped_values = abs_z_values(lvh::detail::test::linux_uinput_pen_tablet_tool_pipe(wrapped));
+  ASSERT_EQ(wrapped_values.size(), 1U);
+  EXPECT_NEAR(libinput_artpen_rotation(wrapped_values.front()), 45.0, 0.05);
+}
+
+TEST_F(LinuxBackendTest, PipeBackedUinputPenTabletLeavesTwistUnchangedWhenUnknown) {
+  for (const auto twist : {-1.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+    const lvh::PenToolState tool {
+      .tool = lvh::PenToolType::pen,
+      .x = 0.5F,
+      .y = 0.5F,
+      .pressure = 0.5F,
+      .twist = twist,
+    };
+    const auto result = lvh::detail::test::linux_uinput_pen_tablet_tool_pipe(tool);
+    ASSERT_TRUE(result.status.ok()) << result.status.message();
+    EXPECT_TRUE(abs_z_values(result).empty()) << "twist " << twist;
+  }
+
+  // The default state carries no twist, so existing callers never emit ABS_Z.
+  const auto result = lvh::detail::test::linux_uinput_pen_tablet_tool_pipe(lvh::PenToolState {.tool = lvh::PenToolType::pen});
+  ASSERT_TRUE(result.status.ok()) << result.status.message();
+  EXPECT_TRUE(abs_z_values(result).empty());
+}
+
 TEST_F(LinuxBackendTest, PipeBackedUinputTouchDevicesCoverStateTransitions) {
   auto result = lvh::detail::test::linux_uinput_trackpad_multi_contact_pipe();
   ASSERT_TRUE(result.status.ok()) << result.status.message();
@@ -1217,6 +1292,7 @@ TEST_F(LinuxBackendTest, FakeLinuxBackendCreatesAllDeviceTypes) {
   EXPECT_TRUE(result.capabilities.supports_touchscreen);
   EXPECT_TRUE(result.capabilities.supports_trackpad);
   EXPECT_TRUE(result.capabilities.supports_pen_tablet);
+  EXPECT_TRUE(result.capabilities.supports_pen_twist);
   EXPECT_TRUE(result.capabilities.supports_output_reports);
   EXPECT_TRUE(result.gamepad_status.ok()) << result.gamepad_status.message();
   EXPECT_TRUE(result.gamepad_close_status.ok()) << result.gamepad_close_status.message();
@@ -1457,6 +1533,14 @@ TEST_F(LinuxBackendTest, FakeUinputConstructionCoversCapabilitiesAndFailureBranc
   EXPECT_EQ(pen_tilt->minimum, -90);
   EXPECT_EQ(pen_tilt->maximum, 90);
   EXPECT_EQ(pen_tilt->resolution, 28);
+  const auto *pen_twist = find_code(pen_tablet, EV_ABS, ABS_Z);
+  ASSERT_NE(pen_twist, nullptr);
+  EXPECT_TRUE(pen_twist->has_absinfo);
+  EXPECT_EQ(pen_twist->minimum, 0);
+  EXPECT_EQ(pen_twist->maximum, 3599);
+  // libinput reads ABS_Z as rotation for every pen tool, so the axis must start at 0 degrees
+  // for callers that never send twist.
+  EXPECT_EQ(pen_twist->value, 2700);
 
   EXPECT_EQ(
     lvh::detail::test::linux_uinput_create_fake_libevdev_allocation_failure(lvh::DeviceType::mouse).code(),

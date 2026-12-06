@@ -141,6 +141,7 @@ namespace lvh::detail {
         capabilities_.supports_touchscreen = true;
         capabilities_.supports_trackpad = true;
         capabilities_.supports_pen_tablet = true;
+        capabilities_.supports_pen_twist = true;
         capabilities_.supports_output_reports = true;
       }
 

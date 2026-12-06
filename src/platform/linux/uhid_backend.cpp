@@ -93,6 +93,11 @@ namespace lvh::detail {
     constexpr auto tablet_pressure_max = 4096;
     constexpr auto tablet_distance_max = 1024;
     constexpr auto tablet_resolution = 28;
+    // Pen twist uses ABS_Z in tenths of a degree, the axis libinput reads as Art Pen rotation.
+    constexpr auto tablet_twist_units_per_degree = 10;
+    constexpr auto tablet_twist_max = (360 * tablet_twist_units_per_degree) - 1;
+    // libinput adds this to ABS_Z rotation because Wacom's Art Pen reports 0 with its buttons pointing east.
+    constexpr auto libinput_artpen_rotation_offset_degrees = 90.0F;
     constexpr std::int32_t mouse_scroll_units_per_detent = 120;
 #if defined(REL_WHEEL_HI_RES)
     constexpr std::optional<std::uint16_t> vertical_high_resolution_scroll_code = REL_WHEEL_HI_RES;
@@ -878,6 +883,22 @@ namespace lvh::detail {
       return static_cast<int>(std::lround(radians * tablet_resolution));
     }
 
+    /**
+     * @brief Encode clockwise pen twist so libinput reports the same rotation.
+     *
+     * @param degrees Twist in degrees. Negative or non-finite values mean unknown.
+     * @return ABS_Z value, or no value when the twist is unknown.
+     */
+    std::optional<int> tablet_twist_units(float degrees) {
+      if (!std::isfinite(degrees) || degrees < 0.0F) {
+        return std::nullopt;
+      }
+      // Wrap before subtracting the offset: a large angle would lose its fraction to float rounding.
+      const auto encoded = std::fmod(std::fmod(degrees, 360.0F) - libinput_artpen_rotation_offset_degrees + 360.0F, 360.0F);
+      const auto units = static_cast<int>(std::lround(encoded * tablet_twist_units_per_degree));
+      return units > tablet_twist_max ? 0 : units;
+    }
+
     std::vector<std::uint32_t> decode_utf8(std::string_view text) {
       std::vector<std::uint32_t> codepoints;
       const auto bytes = std::as_bytes(std::span {text.data(), text.size()});
@@ -1387,6 +1408,13 @@ namespace lvh::detail {
       }
       auto tilt_y = make_absinfo(-90, 90, 0, 0, tablet_resolution);
       if (const auto status = enable_evdev_code(device, EV_ABS, ABS_TILT_Y, "pen tablet absolute axis", &tilt_y); !status.ok()) {
+        return status;
+      }
+      auto twist = make_absinfo(0, tablet_twist_max);
+      // libinput reports rotation for every pen tool on a device with ABS_Z, so start at 0 degrees
+      // instead of the raw minimum, which libinput would report as 90 degrees.
+      twist.value = *tablet_twist_units(0.0F);
+      if (const auto status = enable_evdev_code(device, EV_ABS, ABS_Z, "pen tablet absolute axis", &twist); !status.ok()) {
         return status;
       }
 
@@ -2294,6 +2322,9 @@ namespace lvh::detail {
         if (const auto status = emit_pen_tilt(state); !status.ok()) {
           return status;
         }
+        if (const auto status = emit_pen_twist(state.twist); !status.ok()) {
+          return status;
+        }
         return sync();
       }
 
@@ -2376,6 +2407,14 @@ namespace lvh::detail {
           return status;
         }
         return emit_event(EV_ABS, ABS_TILT_Y, tablet_tilt_units(state.tilt_y));
+      }
+
+      OperationStatus emit_pen_twist(float twist) {
+        const auto units = tablet_twist_units(twist);
+        if (!units) {
+          return OperationStatus::success();
+        }
+        return emit_event(EV_ABS, ABS_Z, *units);
       }
 
       std::string device_name_;
@@ -3660,6 +3699,7 @@ namespace lvh::detail {
         capabilities_.supports_touchscreen = uinput_accessible;
         capabilities_.supports_trackpad = uinput_accessible;
         capabilities_.supports_pen_tablet = uinput_accessible;
+        capabilities_.supports_pen_twist = uinput_accessible;
         capabilities_.supports_output_reports = uhid_accessible || uinput_accessible;
         capabilities_.supports_xtest_fallback = xtest_accessible;
       }
