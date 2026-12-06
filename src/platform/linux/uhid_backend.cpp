@@ -893,9 +893,9 @@ namespace lvh::detail {
       if (!std::isfinite(degrees) || degrees < 0.0F) {
         return std::nullopt;
       }
-      const auto encoded = std::fmod(degrees - libinput_artpen_rotation_offset_degrees, 360.0F);
-      const auto wrapped = encoded < 0.0F ? encoded + 360.0F : encoded;
-      const auto units = static_cast<int>(std::lround(wrapped * tablet_twist_units_per_degree));
+      // Wrap before subtracting the offset: a large angle would lose its fraction to float rounding.
+      const auto encoded = std::fmod(std::fmod(degrees, 360.0F) - libinput_artpen_rotation_offset_degrees + 360.0F, 360.0F);
+      const auto units = static_cast<int>(std::lround(encoded * tablet_twist_units_per_degree));
       return units > tablet_twist_max ? 0 : units;
     }
 

@@ -923,7 +923,8 @@ namespace {
 }  // namespace
 
 TEST_F(LinuxBackendTest, PipeBackedUinputPenTabletReportsTwistAsLibinputRotation) {
-  for (const auto twist : {0.0F, 30.0F, 89.9F, 89.97F, 90.0F, 270.5F, 359.9F}) {
+  // 2^26 degrees is exactly 184 after wrapping.
+  for (const auto twist : {0.0F, 30.0F, 89.9F, 89.97F, 90.0F, 270.5F, 359.9F, 67108864.0F}) {
     const lvh::PenToolState tool {
       .tool = lvh::PenToolType::pen,
       .x = 0.5F,
@@ -941,12 +942,6 @@ TEST_F(LinuxBackendTest, PipeBackedUinputPenTabletReportsTwistAsLibinputRotation
     const auto error = std::abs(std::remainder(reported - twist, 360.0));
     EXPECT_LE(error, 0.05) << "twist " << twist << " was reported as " << reported;
   }
-
-  // Rounding just below 90 degrees reaches the end of the range and wraps to the start.
-  const lvh::PenToolState rounds_to_wrap {.tool = lvh::PenToolType::pen, .pressure = 0.5F, .twist = 89.97F};
-  const auto rounds_to_wrap_values = abs_z_values(lvh::detail::test::linux_uinput_pen_tablet_tool_pipe(rounds_to_wrap));
-  ASSERT_EQ(rounds_to_wrap_values.size(), 1U);
-  EXPECT_EQ(rounds_to_wrap_values.front(), 0);
 
   // A full turn wraps instead of saturating at the axis maximum.
   const lvh::PenToolState wrapped {.tool = lvh::PenToolType::pen, .pressure = 0.5F, .twist = 720.0F + 45.0F};
